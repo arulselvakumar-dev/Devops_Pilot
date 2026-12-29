@@ -1,0 +1,26 @@
+# ==============================================================================
+# DevOpsPilot Frontend Dockerfile (Vite Build + Unprivileged Nginx)
+# ==============================================================================
+FROM node:22.20.0-alpine AS builder
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+ARG VITE_API_BASE_URL=/api/v1
+ARG VITE_APP_NAME=DevOpsPilot
+ARG VITE_AUTH_REQUIRED=true
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
+    VITE_APP_NAME=$VITE_APP_NAME \
+    VITE_AUTH_REQUIRED=$VITE_AUTH_REQUIRED
+
+COPY . .
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+
+COPY --from=builder /app/dist /usr/share/nginx/html
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1
