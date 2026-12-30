@@ -12,7 +12,6 @@ import {
   Plug,
   Rocket,
   Settings,
-  Terminal,
   User,
   X,
 } from 'lucide-react';
@@ -86,9 +85,11 @@ export default function Layout() {
     <div className="flex h-full flex-col bg-slate-900">
       <div className="flex h-16 items-center justify-between border-b border-slate-800 px-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/40">
-            <Terminal className="h-4 w-4" />
-          </div>
+          <img
+            src="/favicon.svg"
+            alt="DevOpsPilot logo"
+            className="h-8 w-8 shrink-0 rounded-lg"
+          />
           <div className="leading-tight">
             <p className="text-sm font-semibold tracking-tight text-white">DevOpsPilot</p>
             <p className="text-[10px] uppercase tracking-wider text-slate-400">

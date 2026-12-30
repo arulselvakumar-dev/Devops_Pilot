@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, Lock, Mail, ShieldCheck, Terminal, User } from 'lucide-react';
+import { AlertCircle, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { fetchRegistrationStatus } from '../services/authService';
 import { extractErrorMessage, isDatabaseUnavailableError } from '../utils/format';
@@ -86,9 +86,11 @@ export default function RegisterPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/40">
-            <Terminal className="h-6 w-6" />
-          </div>
+          <img
+            src="/favicon.svg"
+            alt="DevOpsPilot logo"
+            className="mx-auto h-12 w-12 rounded-xl shadow-lg shadow-sky-500/10"
+          />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white">
             Owner Account Setup
           </h1>

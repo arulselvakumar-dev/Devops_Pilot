@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, Database, Lock, Mail, Server, Terminal } from 'lucide-react';
+import { AlertCircle, Database, Lock, Mail, Server } from 'lucide-react';
 import StatusBadge from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { fetchBackendHealth, fetchDatabaseHealth } from '../services/healthService';
@@ -85,9 +85,11 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/40">
-            <Terminal className="h-6 w-6" />
-          </div>
+          <img
+            src="/favicon.svg"
+            alt="DevOpsPilot logo"
+            className="mx-auto h-12 w-12 rounded-xl shadow-lg shadow-sky-500/10"
+          />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white">
             Sign in to DevOpsPilot
           </h1>

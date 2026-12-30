@@ -107,16 +107,22 @@ class DockerClientAdapter:
             result: list[dict[str, Any]] = []
             for c in client.containers.list(all=all_containers):
                 attrs = c.attrs or {}
-                image_tags = getattr(c.image, "tags", []) if c.image else []
+                # Read image reference directly from container attrs to avoid N+1
+                # GET /images/<id>/json calls that 404 on pruned or dangling images.
+                image_ref = (
+                    (attrs.get("Config") or {}).get("Image")
+                    or attrs.get("Image")
+                    or "<unknown>"
+                )
                 result.append(
                     {
                         "id": c.short_id,
                         "full_id": c.id,
                         "name": c.name,
                         "status": c.status,
-                        "image": image_tags[0] if image_tags else attrs.get("Config", {}).get("Image", ""),
+                        "image": image_ref,
                         "created": attrs.get("Created"),
-                        "ports": attrs.get("NetworkSettings", {}).get("Ports") or {},
+                        "ports": (attrs.get("NetworkSettings") or {}).get("Ports") or {},
                     }
                 )
             return result

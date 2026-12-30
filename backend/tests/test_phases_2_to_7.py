@@ -171,6 +171,14 @@ def test_docker_adapter_mock_and_security_rules() -> None:
 
     containers = adapter.list_containers()
     assert containers[0]["name"] == "web"
+    assert containers[0]["image"] == "nginx:1.27"
+
+    # Regression: deleted/pruned image (c.image raises 404) must not crash list_containers
+    type(fake_container).image = property(
+        lambda _self: (_ for _ in ()).throw(DockerNotFound("No such image"))
+    )
+    containers_with_missing_img = adapter.list_containers()
+    assert containers_with_missing_img[0]["image"] == "nginx:1.27"
 
     logs = adapter.get_container_logs("abc123")
     assert "nginx started" in logs["logs"]
