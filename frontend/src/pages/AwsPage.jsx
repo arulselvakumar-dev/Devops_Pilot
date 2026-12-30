@@ -22,6 +22,7 @@ import { extractErrorMessage, formatTimestamp } from '../utils/format';
 
 const AWS_REGIONS = [
   'ap-south-1',
+  'ap-south-2',
   'us-east-1',
   'us-east-2',
   'us-west-2',
