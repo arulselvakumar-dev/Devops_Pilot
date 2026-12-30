@@ -56,7 +56,7 @@ pytest==8.4.2
 python-dateutil==4.0.0
 python-dotenv==1.2.5
 python-multipart==0.0.37
-pywin32==312; 
+pywin32==312; sys_platform == "win32"
 PyYAML==6.0.5
 requests==2.34.2
 rich==15.0.0
@@ -65,7 +65,7 @@ s3transfer==0.19.5
 shellingham==1.5.4
 SQLAlchemy==2.0.59
 starlette==1.11.2
-sys_platform == "win32"
+
 truststore==0.10.5
 typer==0.31.0
 typing-inspection==0.4.5
