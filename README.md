@@ -137,6 +137,27 @@ Implementation proceeds sequentially across seven phases detailed in [DEVELOPMEN
 
 Future enhancements beyond Phase 7 may include role expansion for small teams, Infrastructure-as-Code drift checks, multi-environment promotion workflows, and read-only Kubernetes observability if scope expands.
 
+## Capstone CI/CD Flow
+
+```text
+Git Push (GitHub)
+  -> Jenkins on EC2 (Jenkinsfile)
+     -> Backend pytest + Frontend vitest & vite build
+     -> Build Docker images (backend & frontend)
+     -> Push to Docker Hub (arvl7/devopspilot-backend, arvl7/devopspilot-frontend)
+     -> SSH deploy to App EC2 (docker-compose.prod.yml + alembic upgrade head)
+     -> Post-deploy health check (/api/v1/health)
+  -> Prometheus + Node Exporter + cAdvisor + Grafana (deployment/monitoring/)
+  -> Daily Bash backup & log cleanup via cron (scripts/backup_and_cleanup.sh)
+```
+
+Key capstone artifacts:
+- Pipeline: [Jenkinsfile](Jenkinsfile)
+- Production Compose (Docker Hub pull): [deployment/docker/docker-compose.prod.yml](deployment/docker/docker-compose.prod.yml)
+- Monitoring stack: [deployment/monitoring/docker-compose.monitoring.yml](deployment/monitoring/docker-compose.monitoring.yml) & [deployment/monitoring/prometheus.yml](deployment/monitoring/prometheus.yml)
+- Backup & cleanup script: [scripts/backup_and_cleanup.sh](scripts/backup_and_cleanup.sh) & [scripts/crontab.example](scripts/crontab.example)
+- Report draft: [docs/CAPSTONE_REPORT_DRAFT.md](docs/CAPSTONE_REPORT_DRAFT.md)
+
 ## Note on Local Execution
 
 DevOpsPilot runs locally on Windows using **Python 3.13.5** and **Node.js 22.20.0** without PostgreSQL (`DATABASE_ENABLED=false` in-memory development mode, `VITE_AUTH_REQUIRED=false`).

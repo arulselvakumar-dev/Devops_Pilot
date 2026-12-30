@@ -1,0 +1,14 @@
+# ==============================================================================
+# DevOpsPilot Crontab Example (Ubuntu / AWS EC2)
+#
+# Install on App EC2:
+#   chmod +x /opt/devopspilot/scripts/backup_and_cleanup.sh
+#   crontab -e
+#   (paste the line below, save, then verify with: crontab -l)
+# ==============================================================================
+
+# Run PostgreSQL backup & old-log cleanup every day at 02:00 UTC
+0 2 * * * /opt/devopspilot/scripts/backup_and_cleanup.sh >> /var/log/devopspilot/cron.log 2>&1
+
+# Optional: clean unused dangling Docker images weekly (Sundays at 03:00 UTC)
+0 3 * * 0 docker image prune -f >> /var/log/devopspilot/cron.log 2>&1
