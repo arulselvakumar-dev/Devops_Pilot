@@ -116,23 +116,34 @@ pipeline {
                 }
             }
             steps {
-                sshagent(credentials: ['ec2-ssh-key']) {
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: 'ec2-ssh-key',
+                    keyFileVariable: 'SSH_KEY_FILE',
+                    usernameVariable: 'SSH_CRED_USER'
+                )]) {
                     sh '''
                         set -e
-                        ssh -o StrictHostKeyChecking=accept-new "${APP_EC2_USER}@${APP_EC2_HOST}" \
+                        REMOTE_USER="${APP_EC2_USER:-$SSH_CRED_USER}"
+                        TMP_KEY="$(mktemp)"
+                        trap 'rm -f "$TMP_KEY"' EXIT
+                        cp "$SSH_KEY_FILE" "$TMP_KEY"
+                        chmod 600 "$TMP_KEY"
+
+                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${APP_EC2_HOST}" \
                             "mkdir -p ${DEPLOY_DIR}/deployment/docker"
 
-                        scp -o StrictHostKeyChecking=accept-new \
+                        scp -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new \
                             deployment/docker/docker-compose.prod.yml \
                             deployment/docker/nginx.conf \
-                            "${APP_EC2_USER}@${APP_EC2_HOST}:${DEPLOY_DIR}/deployment/docker/"
+                            "${REMOTE_USER}@${APP_EC2_HOST}:${DEPLOY_DIR}/deployment/docker/"
 
-                        ssh -o StrictHostKeyChecking=accept-new "${APP_EC2_USER}@${APP_EC2_HOST}" "
+                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${APP_EC2_HOST}" "
                             set -e
                             cd ${DEPLOY_DIR}/deployment/docker
                             export IMAGE_TAG=${IMAGE_TAG}
                             docker compose -f docker-compose.prod.yml pull
                             docker compose -f docker-compose.prod.yml up -d
+                            sleep 5
                             docker compose -f docker-compose.prod.yml exec -T backend alembic upgrade head
                         "
                     '''
