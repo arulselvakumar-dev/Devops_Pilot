@@ -39,9 +39,20 @@ def _no_db_settings(**overrides) -> Settings:
         "CORS_ORIGINS": "http://localhost:5173",
         "COOKIE_SECURE": False,
         "RATE_LIMIT_ENABLED": False,
+        # Isolate unit tests from CI runner environment variables (e.g. Jenkins injects JENKINS_URL)
+        "JENKINS_URL": "",
+        "JENKINS_USERNAME": "",
+        "JENKINS_API_TOKEN": "",
+        "GITHUB_TOKEN": "",
+        "DOCKER_HOST": "",
+        "PROMETHEUS_URL": "",
+        "GRAFANA_URL": "",
+        "GRAFANA_SERVICE_ACCOUNT_TOKEN": "",
+        "ALERTMANAGER_URL": "",
+        "LOKI_URL": "",
     }
     data.update(overrides)
-    return Settings(**data)
+    return Settings(_env_file=None, **data)
 
 
 # --- Phase 2: Jenkins & GitHub ---
