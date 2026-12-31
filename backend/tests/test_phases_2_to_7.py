@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -194,11 +194,36 @@ def test_docker_adapter_mock_and_security_rules() -> None:
     logs = adapter.get_container_logs("abc123")
     assert "nginx started" in logs["logs"]
 
-    # Port 2375 unencrypted TCP blocked
-    unsafe = DockerClientAdapter(base_url="tcp://10.0.0.5:2375")
-    with pytest.raises(DockerIntegrationError) as exc:
-        unsafe.test_connection()
-    assert "2375" in exc.value.message
+    # Port 2375 unencrypted TCP blocked for arbitrary/spoofed hosts
+    for blocked_url in [
+        "tcp://10.0.0.5:2375",
+        "tcp://docker-proxy.evil.com:2375",
+        "tcp://evil@docker-proxy:2375",
+        "tcp://docker-proxy:2375/extra",
+    ]:
+        unsafe = DockerClientAdapter(base_url=blocked_url)
+        with pytest.raises(DockerIntegrationError) as exc:
+            unsafe.test_connection()
+        assert "2375" in exc.value.message
+
+    # Internal Compose read-only docker-proxy hostname IS permitted
+    with patch("app.integrations.docker.client.docker.DockerClient") as mock_dc:
+        mock_dc.return_value = fake_client
+        proxy_adapter = DockerClientAdapter(base_url="tcp://docker-proxy:2375")
+        assert proxy_adapter.test_connection()["connected"] is True
+        mock_dc.assert_called_once_with(base_url="tcp://docker-proxy:2375", timeout=15)
+
+    # Read-only proxy 403 maps cleanly on mutating container actions
+    from docker.errors import APIError
+    from requests import Response
+
+    resp_403 = Response()
+    resp_403.status_code = 403
+    fake_container.stop.side_effect = APIError("Forbidden", response=resp_403)
+    with pytest.raises(DockerIntegrationError) as exc_ro:
+        adapter.container_action("abc123", "stop")
+    assert exc_ro.value.status_code == 403
+    assert "read-only" in exc_ro.value.message.lower()
 
     # Missing container returns 404
     fake_client.containers.get.side_effect = DockerNotFound("missing")

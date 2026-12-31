@@ -2,9 +2,25 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import docker
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
+
+
+def _is_allowed_internal_proxy(base_url: str) -> bool:
+    """Allow unencrypted TCP 2375 strictly for the private Compose docker-proxy service."""
+    parsed = urlparse(base_url)
+    return (
+        parsed.scheme == "tcp"
+        and parsed.hostname == "docker-proxy"
+        and parsed.port == 2375
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in {"", "/"}
+        and not parsed.query
+        and not parsed.fragment
+    )
 
 
 class DockerIntegrationError(Exception):
@@ -38,10 +54,14 @@ class DockerClientAdapter:
             return self._client_override
         try:
             if self.base_url:
-                if self.base_url.startswith("tcp://") and ":2375" in self.base_url:
+                if (
+                    self.base_url.startswith("tcp://")
+                    and ":2375" in self.base_url
+                    and not _is_allowed_internal_proxy(self.base_url)
+                ):
                     raise DockerIntegrationError(
                         "Unencrypted Docker TCP port 2375 is blocked by security policy. "
-                        "Use a local socket/npipe or TLS-secured endpoint.",
+                        "Use a local socket/npipe, internal docker-proxy, or TLS-secured endpoint.",
                         status_code=400,
                     )
                 return docker.DockerClient(base_url=self.base_url, timeout=self.timeout)
@@ -201,6 +221,11 @@ class DockerClientAdapter:
         except DockerIntegrationError:
             raise
         except APIError as exc:
+            if getattr(exc, "status_code", None) == 403:
+                raise DockerIntegrationError(
+                    f"Docker action '{action}' is blocked by the read-only socket proxy policy.",
+                    status_code=403,
+                ) from exc
             raise DockerIntegrationError(
                 f"Docker rejected {action} on '{container_id}': {exc.explanation or exc}",
                 status_code=409,
