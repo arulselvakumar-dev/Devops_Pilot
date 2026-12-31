@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
 
     ALLOW_INITIAL_OWNER_REGISTRATION: bool = True
+    ALLOW_PUBLIC_REGISTRATION: bool = False
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

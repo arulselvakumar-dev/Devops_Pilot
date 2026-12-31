@@ -16,6 +16,7 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [registrationPolicy, setRegistrationPolicy] = useState('single_owner');
   const [dbUnavailable, setDbUnavailable] = useState(!authRequired);
   const [checkingPolicy, setCheckingPolicy] = useState(authRequired);
 
@@ -32,6 +33,7 @@ export default function RegisterPage() {
         const res = await fetchRegistrationStatus();
         if (active) {
           setRegistrationOpen(Boolean(res.registration_open));
+          setRegistrationPolicy(res.policy || 'single_owner');
           setDbUnavailable(false);
         }
       } catch (err) {
@@ -92,10 +94,12 @@ export default function RegisterPage() {
             className="mx-auto h-12 w-12 rounded-xl shadow-lg shadow-sky-500/10"
           />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white">
-            Owner Account Setup
+            {registrationPolicy === 'open' ? 'Create Account' : 'Owner Account Setup'}
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            DevOpsPilot enforces a single-owner registration policy.
+            {registrationPolicy === 'open'
+              ? 'Public registration is enabled for this DevOpsPilot instance.'
+              : 'DevOpsPilot enforces a single-owner registration policy.'}
           </p>
         </div>
 
@@ -240,7 +244,11 @@ export default function RegisterPage() {
                   disabled={submitting || dbUnavailable}
                   className="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {submitting ? 'Creating account...' : 'Create Owner Account'}
+                  {submitting
+                    ? 'Creating account...'
+                    : registrationPolicy === 'open'
+                      ? 'Create Account'
+                      : 'Create Owner Account'}
                 </button>
               </form>
 

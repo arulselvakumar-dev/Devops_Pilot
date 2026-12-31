@@ -17,6 +17,7 @@ from app.schemas.auth import (
 from app.schemas.user import UserPublic
 from app.services.auth_service import (
     authenticate_user,
+    get_registration_policy,
     is_registration_open,
     record_activity,
     register_owner,
@@ -61,7 +62,7 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
 @router.get(
     "/registration-status",
     response_model=RegistrationStatusResponse,
-    summary="Check whether single-owner initial registration is open",
+    summary="Check whether registration is open and return active policy",
 )
 def registration_status(
     db: Session = Depends(get_db),
@@ -69,7 +70,7 @@ def registration_status(
 ) -> RegistrationStatusResponse:
     return RegistrationStatusResponse(
         registration_open=is_registration_open(db, settings),
-        policy="single_owner",
+        policy=get_registration_policy(settings),
     )
 
 
@@ -77,7 +78,7 @@ def registration_status(
     "/register",
     response_model=AuthResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Register the initial single owner account",
+    summary="Register an account according to the active registration policy",
 )
 def register(
     payload: RegisterRequest,
@@ -92,9 +93,14 @@ def register(
         settings=settings,
     )
     _set_auth_cookies(response, token, settings)
+    message = (
+        "Account created successfully."
+        if settings.ALLOW_PUBLIC_REGISTRATION
+        else "Owner account created successfully."
+    )
     return AuthResponse(
         user=UserPublic.model_validate(user),
-        message="Owner account created successfully.",
+        message=message,
         expires_at=expires_at,
     )
 

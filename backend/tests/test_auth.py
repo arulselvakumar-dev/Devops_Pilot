@@ -146,3 +146,53 @@ def test_protected_endpoints_reject_unauthenticated_requests(
     assert client.get("/api/v1/dashboard/overview").status_code == 401
     assert client.get("/api/v1/dashboard/activities").status_code == 401
     assert client.get("/api/v1/integrations").status_code == 401
+
+
+def test_public_registration_allows_multiple_users_and_blocks_duplicates(
+    db_session: Session,
+    owner_credentials: dict[str, str],
+) -> None:
+    from app.core.config import Settings
+    from app.core.dependencies import get_db, get_settings
+    from app.main import create_app
+
+    open_settings = Settings(
+        _env_file=None,
+        APP_ENV="test",
+        DATABASE_ENABLED=True,
+        DATABASE_URL="sqlite+pysqlite:///:memory:",
+        JWT_SECRET_KEY="test-only-secret-key-for-unit-tests-at-least-32-chars",
+        CORS_ORIGINS="http://localhost:5173",
+        COOKIE_SECURE=False,
+        RATE_LIMIT_ENABLED=False,
+        ALLOW_PUBLIC_REGISTRATION=True,
+    )
+    app = create_app(open_settings)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_settings] = lambda: open_settings
+
+    with TestClient(app) as open_client:
+        status_res = open_client.get("/api/v1/auth/registration-status")
+        assert status_res.status_code == 200
+        assert status_res.json() == {"registration_open": True, "policy": "open"}
+
+        first = open_client.post("/api/v1/auth/register", json=owner_credentials)
+        assert first.status_code == 201
+
+        second = open_client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "evaluator_one",
+                "email": "evaluator@devopspilot.com",
+                "password": "EvaluatorPassword!123",
+            },
+        )
+        assert second.status_code == 201
+        assert second.json()["message"] == "Account created successfully."
+
+        # Registration remains open, duplicate email still rejected with 409
+        status_after = open_client.get("/api/v1/auth/registration-status")
+        assert status_after.json() == {"registration_open": True, "policy": "open"}
+
+        dup = open_client.post("/api/v1/auth/register", json=owner_credentials)
+        assert dup.status_code == 409

@@ -36,8 +36,15 @@ def record_activity(
     return activity
 
 
+def get_registration_policy(settings: Settings) -> str:
+    """Return active registration policy identifier."""
+    return "open" if settings.ALLOW_PUBLIC_REGISTRATION else "single_owner"
+
+
 def is_registration_open(db: Session, settings: Settings) -> bool:
-    """Return True only when single-owner registration is enabled and no user exists."""
+    """Return True when public registration is enabled or single-owner setup has zero users."""
+    if settings.ALLOW_PUBLIC_REGISTRATION:
+        return True
     if not settings.ALLOW_INITIAL_OWNER_REGISTRATION:
         return False
     user_count = db.scalar(select(func.count()).select_from(User)) or 0
@@ -45,22 +52,23 @@ def is_registration_open(db: Session, settings: Settings) -> bool:
 
 
 def register_owner(db: Session, payload: RegisterRequest, settings: Settings) -> User:
-    """Register the single owner account when the database has zero users."""
-    if not settings.ALLOW_INITIAL_OWNER_REGISTRATION:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Registration is disabled by server policy.",
-        )
+    """Register a user account under either open public or single-owner policy."""
+    if not settings.ALLOW_PUBLIC_REGISTRATION:
+        if not settings.ALLOW_INITIAL_OWNER_REGISTRATION:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Registration is disabled by server policy.",
+            )
 
-    existing_count = db.scalar(select(func.count()).select_from(User)) or 0
-    if existing_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Registration is closed. DevOpsPilot operates under a single-owner "
-                "registration policy and an owner account already exists."
-            ),
-        )
+        existing_count = db.scalar(select(func.count()).select_from(User)) or 0
+        if existing_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Registration is closed. DevOpsPilot operates under a single-owner "
+                    "registration policy and an owner account already exists."
+                ),
+            )
 
     duplicate = db.scalar(
         select(User).where(
@@ -83,13 +91,23 @@ def register_owner(db: Session, payload: RegisterRequest, settings: Settings) ->
         is_active=True,
     )
     db.add(user)
+    activity_type = (
+        "auth.user_registered"
+        if settings.ALLOW_PUBLIC_REGISTRATION
+        else "auth.owner_registered"
+    )
+    description = (
+        f"User account '{user.username}' registered."
+        if settings.ALLOW_PUBLIC_REGISTRATION
+        else f"Initial owner account '{user.username}' registered."
+    )
     try:
         db.flush()
         record_activity(
             db,
             user_id=user.id,
-            activity_type="auth.owner_registered",
-            description=f"Initial owner account '{user.username}' registered.",
+            activity_type=activity_type,
+            description=description,
             status_value="success",
         )
         db.commit()
@@ -101,7 +119,7 @@ def register_owner(db: Session, payload: RegisterRequest, settings: Settings) ->
         )
 
     db.refresh(user)
-    logger.info("Initial owner account registered username=%s", user.username)
+    logger.info("User account registered username=%s policy=%s", user.username, get_registration_policy(settings))
     return user
 
 
