@@ -196,3 +196,111 @@ def test_public_registration_allows_multiple_users_and_blocks_duplicates(
 
         dup = open_client.post("/api/v1/auth/register", json=owner_credentials)
         assert dup.status_code == 409
+
+
+def test_public_users_have_isolated_runtime_stores(
+    db_session: Session,
+) -> None:
+    from app.core.config import Settings
+    from app.core.dependencies import get_db, get_settings
+    from app.main import create_app
+
+    open_settings = Settings(
+        _env_file=None,
+        APP_ENV="test",
+        DATABASE_ENABLED=True,
+        DATABASE_URL="sqlite+pysqlite:///:memory:",
+        JWT_SECRET_KEY="test-only-secret-key-for-unit-tests-at-least-32-chars",
+        CORS_ORIGINS="http://localhost:5173",
+        COOKIE_SECURE=False,
+        RATE_LIMIT_ENABLED=False,
+        ALLOW_PUBLIC_REGISTRATION=True,
+        AWS_REGION="ap-south-2",
+        DOCKER_HOST="tcp://docker-proxy:2375",
+        JENKINS_URL="https://secret-operator-jenkins.example.com",
+        JENKINS_API_TOKEN="super-secret-env-token",
+    )
+    app = create_app(open_settings)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_settings] = lambda: open_settings
+
+    # Register and configure as User A
+    with TestClient(app) as client_a:
+        res_a = client_a.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "user_alpha",
+                "email": "alpha@devopspilot.com",
+                "password": "AlphaPassword!123",
+            },
+        )
+        assert res_a.status_code == 201
+        csrf_a = res_a.cookies["devopspilot_csrf_token"]
+
+        # Env-level operator Jenkins secret must NOT be hydrated in public mode
+        init_a = client_a.get("/api/v1/runtime/configs").json()["configs"]
+        jenkins_init = next(c for c in init_a if c["service"] == "jenkins")
+        assert jenkins_init["url"] is None
+        assert jenkins_init["has_secret"] is False
+
+        # Safe read-only internal proxy and default region are preserved
+        docker_init = next(c for c in init_a if c["service"] == "docker")
+        assert docker_init["url"] == "tcp://docker-proxy:2375"
+
+        # User A saves private Jenkins config & AWS region
+        upd = client_a.put(
+            "/api/v1/runtime/configs/jenkins",
+            json={
+                "url": "https://alpha-jenkins.example.com",
+                "username": "alpha",
+                "secret": "alpha-private-token",
+            },
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["has_secret"] is True
+
+        upd_aws = client_a.put(
+            "/api/v1/aws/config",
+            json={"region": "us-east-1", "profile": ""},
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert upd_aws.status_code == 200
+
+    # Register as User B — must see NONE of User A's configs or activities
+    with TestClient(app) as client_b:
+        res_b = client_b.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "user_beta",
+                "email": "beta@devopspilot.com",
+                "password": "BetaPassword!123",
+            },
+        )
+        assert res_b.status_code == 201
+
+        configs_b = client_b.get("/api/v1/runtime/configs").json()["configs"]
+        jenkins_b = next(c for c in configs_b if c["service"] == "jenkins")
+        aws_b = next(c for c in configs_b if c["service"] == "aws")
+        assert jenkins_b["url"] is None
+        assert jenkins_b["has_secret"] is False
+        assert aws_b["region"] == "ap-south-2"
+
+        activities_b = client_b.get("/api/v1/runtime/activities").json()["activities"]
+        deployments_b = client_b.get("/api/v1/deployments").json()["deployments"]
+        assert activities_b == []
+        assert deployments_b == []
+
+    # User A's private data must still be intact
+    with TestClient(app) as client_a_check:
+        login_a = client_a_check.post(
+            "/api/v1/auth/login",
+            json={"email": "alpha@devopspilot.com", "password": "AlphaPassword!123"},
+        )
+        assert login_a.status_code == 200
+        configs_a = client_a_check.get("/api/v1/runtime/configs").json()["configs"]
+        jenkins_a = next(c for c in configs_a if c["service"] == "jenkins")
+        assert jenkins_a["url"] == "https://alpha-jenkins.example.com"
+        assert jenkins_a["has_secret"] is True
+        activities_a = client_a_check.get("/api/v1/runtime/activities").json()["activities"]
+        assert len(activities_a) >= 1

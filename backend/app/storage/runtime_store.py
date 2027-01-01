@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
+from fastapi import Depends, Request
+
 from app.core.config import Settings, get_settings
+from app.core.security import decode_access_token
 
 MAX_HISTORY_RECORDS = 200
 
@@ -67,19 +70,33 @@ class RuntimeStore:
     PostgreSQL can be enabled later via DATABASE_ENABLED=true.
     """
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        hydrate_defaults: bool = True,
+    ) -> None:
         self._lock = threading.RLock()
         self._configs: dict[str, IntegrationRuntimeConfig] = {}
         self._command_history: list[dict[str, Any]] = []
         self._deployments: list[dict[str, Any]] = []
         self._activities: list[dict[str, Any]] = []
-        self._hydrate_from_settings(settings)
+        self._hydrate_from_settings(settings, hydrate_defaults=hydrate_defaults)
 
-    def _hydrate_from_settings(self, settings: Settings | None) -> None:
+    def _hydrate_from_settings(
+        self,
+        settings: Settings | None,
+        *,
+        hydrate_defaults: bool = True,
+    ) -> None:
         cfg = settings
-        jenkins_url = (cfg.JENKINS_URL if cfg else "").strip().rstrip("/")
-        jenkins_user = (cfg.JENKINS_USERNAME if cfg else "").strip()
-        jenkins_token = (cfg.JENKINS_API_TOKEN if cfg else "").strip()
+        # In multi-user public-registration mode, NEVER leak server env secrets or
+        # operator-configured tool URLs into freshly created per-user workspaces.
+        allow_env_hydration = hydrate_defaults and cfg is not None
+
+        jenkins_url = (cfg.JENKINS_URL if allow_env_hydration else "").strip().rstrip("/")
+        jenkins_user = (cfg.JENKINS_USERNAME if allow_env_hydration else "").strip()
+        jenkins_token = (cfg.JENKINS_API_TOKEN if allow_env_hydration else "").strip()
         self._configs["jenkins"] = IntegrationRuntimeConfig(
             service="jenkins",
             url=jenkins_url,
@@ -88,8 +105,8 @@ class RuntimeStore:
             last_status="disconnected" if jenkins_url else "not_configured",
         )
 
-        gh_url = (cfg.GITHUB_API_URL if cfg else "https://api.github.com").strip().rstrip("/")
-        gh_token = (cfg.GITHUB_TOKEN if cfg else "").strip()
+        gh_url = (cfg.GITHUB_API_URL if allow_env_hydration else "https://api.github.com").strip().rstrip("/")
+        gh_token = (cfg.GITHUB_TOKEN if allow_env_hydration else "").strip()
         self._configs["github"] = IntegrationRuntimeConfig(
             service="github",
             url=gh_url,
@@ -97,15 +114,20 @@ class RuntimeStore:
             last_status="disconnected" if gh_token else "not_configured",
         )
 
-        docker_host = (cfg.DOCKER_HOST if cfg else "").strip()
+        raw_docker_host = (cfg.DOCKER_HOST if cfg is not None else "").strip()
+        docker_host = (
+            raw_docker_host
+            if allow_env_hydration or raw_docker_host == "tcp://docker-proxy:2375"
+            else ""
+        )
         self._configs["docker"] = IntegrationRuntimeConfig(
             service="docker",
             url=docker_host,
             last_status="disconnected" if docker_host else "not_configured",
         )
 
-        aws_region = (cfg.AWS_REGION if cfg else "ap-south-1").strip()
-        aws_profile = (cfg.AWS_PROFILE if cfg else "").strip()
+        aws_region = (cfg.AWS_REGION if cfg is not None else "ap-south-1").strip()
+        aws_profile = (cfg.AWS_PROFILE if allow_env_hydration else "").strip()
         self._configs["aws"] = IntegrationRuntimeConfig(
             service="aws",
             region=aws_region,
@@ -113,15 +135,15 @@ class RuntimeStore:
             last_status="disconnected" if aws_region else "not_configured",
         )
 
-        prom_url = (cfg.PROMETHEUS_URL if cfg else "").strip().rstrip("/")
+        prom_url = (cfg.PROMETHEUS_URL if allow_env_hydration else "").strip().rstrip("/")
         self._configs["prometheus"] = IntegrationRuntimeConfig(
             service="prometheus",
             url=prom_url,
             last_status="disconnected" if prom_url else "not_configured",
         )
 
-        graf_url = (cfg.GRAFANA_URL if cfg else "").strip().rstrip("/")
-        graf_token = (cfg.GRAFANA_SERVICE_ACCOUNT_TOKEN if cfg else "").strip()
+        graf_url = (cfg.GRAFANA_URL if allow_env_hydration else "").strip().rstrip("/")
+        graf_token = (cfg.GRAFANA_SERVICE_ACCOUNT_TOKEN if allow_env_hydration else "").strip()
         self._configs["grafana"] = IntegrationRuntimeConfig(
             service="grafana",
             url=graf_url,
@@ -129,14 +151,14 @@ class RuntimeStore:
             last_status="disconnected" if graf_url else "not_configured",
         )
 
-        am_url = (cfg.ALERTMANAGER_URL if cfg else "").strip().rstrip("/")
+        am_url = (cfg.ALERTMANAGER_URL if allow_env_hydration else "").strip().rstrip("/")
         self._configs["alertmanager"] = IntegrationRuntimeConfig(
             service="alertmanager",
             url=am_url,
             last_status="disconnected" if am_url else "not_configured",
         )
 
-        loki_url = (cfg.LOKI_URL if cfg else "").strip().rstrip("/")
+        loki_url = (cfg.LOKI_URL if allow_env_hydration else "").strip().rstrip("/")
         self._configs["loki"] = IntegrationRuntimeConfig(
             service="loki",
             url=loki_url,
@@ -285,10 +307,64 @@ class RuntimeStore:
             self._hydrate_from_settings(settings)
 
 
+class UserStoreRegistry:
+    """Thread-safe registry mapping each authenticated user ID to an isolated RuntimeStore."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._stores: dict[str, RuntimeStore] = {}
+
+    def get(
+        self,
+        key: str,
+        settings: Settings | None = None,
+        *,
+        hydrate_defaults: bool = True,
+    ) -> RuntimeStore:
+        with self._lock:
+            store = self._stores.get(key)
+            if store is None:
+                store = RuntimeStore(settings, hydrate_defaults=hydrate_defaults)
+                self._stores[key] = store
+            return store
+
+    def clear(self) -> None:
+        with self._lock:
+            self._stores.clear()
+
+
 @lru_cache(maxsize=1)
-def get_runtime_store() -> RuntimeStore:
+def _get_default_registry() -> UserStoreRegistry:
+    return UserStoreRegistry()
+
+
+def get_runtime_store(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> RuntimeStore:
+    """Resolve an isolated RuntimeStore for the authenticated caller."""
+    registry: UserStoreRegistry = getattr(
+        request.app.state, "store_registry", None
+    ) or _get_default_registry()
+
+    enforce_auth = settings.DATABASE_ENABLED or settings.APP_ENV == "production"
+    if not enforce_auth:
+        return registry.get("__preview__", settings, hydrate_defaults=True)
+
+    token = request.cookies.get(settings.AUTH_COOKIE_NAME)
+    if not token:
+        return RuntimeStore(settings, hydrate_defaults=False)
+
     try:
-        settings = get_settings()
+        payload = decode_access_token(token, settings)
+        user_id = str(payload.get("sub") or "").strip()
+        if not user_id:
+            return RuntimeStore(settings, hydrate_defaults=False)
     except Exception:
-        settings = None
-    return RuntimeStore(settings)
+        return RuntimeStore(settings, hydrate_defaults=False)
+
+    return registry.get(
+        user_id,
+        settings,
+        hydrate_defaults=not settings.ALLOW_PUBLIC_REGISTRATION,
+    )

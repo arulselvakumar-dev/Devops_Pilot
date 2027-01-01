@@ -28,7 +28,7 @@ from app.api.v1 import (
 )
 from app.core.config import Settings, get_settings
 from app.middleware.rate_limit import RateLimitMiddleware
-from app.storage.runtime_store import RuntimeStore, get_runtime_store
+from app.storage.runtime_store import UserStoreRegistry
 from app.utils.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -207,10 +207,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return _apply_security_headers(response, req_id)
 
+    app.state.store_registry = UserStoreRegistry()
     if settings is not None:
-        store = RuntimeStore(cfg)
         app.dependency_overrides[get_settings] = lambda: cfg
-        app.dependency_overrides[get_runtime_store] = lambda: store
 
     prefix = cfg.API_V1_PREFIX
     app.include_router(health.router, prefix=prefix)
