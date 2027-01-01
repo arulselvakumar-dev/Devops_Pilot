@@ -75,7 +75,7 @@ export default function LoginPage() {
       await login({ email: email.trim(), password });
       navigate(destination, { replace: true });
     } catch (err) {
-      setError(extractErrorMessage(err, 'Sign-in failed. Verify your credentials.'));
+      setError(extractErrorMessage(err, 'Login failed. Verify your credentials.'));
     } finally {
       setSubmitting(false);
     }
@@ -91,7 +91,7 @@ export default function LoginPage() {
             className="mx-auto h-12 w-12 rounded-xl shadow-lg shadow-sky-500/10"
           />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white">
-            Sign in to DevOpsPilot
+            DevOpsPilot
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
             One Platform. Complete DevOps Lifecycle.
@@ -134,7 +134,7 @@ export default function LoginPage() {
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
               <span>
                 PostgreSQL is currently postponed (<code className="font-mono">DATABASE_ENABLED=false</code>).
-                Persistent sign-in and integration storage require a configured PostgreSQL database.
+                Persistent login and integration storage require a configured PostgreSQL database.
               </span>
             </div>
           ) : null}
@@ -142,7 +142,7 @@ export default function LoginPage() {
           {sessionExpired ? (
             <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <span>Your session expired. Please sign in again to continue.</span>
+              <span>Your session expired. Please log in again to continue.</span>
             </div>
           ) : null}
 
@@ -206,7 +206,7 @@ export default function LoginPage() {
               disabled={submitting}
               className="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? 'Signing in...' : 'Sign In'}
+              {submitting ? 'Logging in...' : 'Login'}
             </button>
           </form>
 

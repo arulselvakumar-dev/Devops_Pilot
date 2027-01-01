@@ -69,7 +69,7 @@ describe('Authentication and Protected Routes', () => {
     renderApp('/');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /sign in to devopspilot/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^devopspilot$/i })).toBeInTheDocument();
     });
   });
 
@@ -109,7 +109,7 @@ describe('Authentication and Protected Routes', () => {
 
     await waitFor(() => {
       expect(authService.logoutUser).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole('heading', { name: /sign in to devopspilot/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^devopspilot$/i })).toBeInTheDocument();
     });
   });
 });

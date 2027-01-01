@@ -6,14 +6,18 @@
 //   1. dockerhub-creds  (Username with password: Docker Hub user + access token)
 //   2. ec2-ssh-key      (SSH Username with private key: App EC2 ubuntu key)
 //
-// Optional Jenkins Parameters / Environment Overrides:
-//   - APP_EC2_HOST      (Public/Private IP or DNS of target App EC2 server)
-//   - APP_EC2_USER      (SSH user on App EC2, default: ubuntu)
-//   - DEPLOY_DIR        (Directory on App EC2 holding compose & .env files)
+// Optional Jenkins Parameters / Global Environment Defaults:
+//   - APP_EC2_HOST (or global env DEFAULT_APP_EC2_HOST for webhook auto-deploys)
+//   - APP_EC2_USER (or global env DEFAULT_APP_EC2_USER, default: ubuntu)
+//   - DEPLOY_DIR   (or global env DEFAULT_DEPLOY_DIR, default: /opt/devopspilot)
 // =============================================================================
 
 pipeline {
     agent any
+
+    triggers {
+        githubPush()
+    }
 
     options {
         timestamps()
@@ -23,7 +27,7 @@ pipeline {
     }
 
     parameters {
-        string(name: 'APP_EC2_HOST', defaultValue: '', description: 'Target App EC2 IP/DNS (leave empty to skip SSH deploy stage)')
+        string(name: 'APP_EC2_HOST', defaultValue: '', description: 'Target App EC2 IP/DNS (leave empty to use Jenkins global env DEFAULT_APP_EC2_HOST)')
         string(name: 'APP_EC2_USER', defaultValue: 'ubuntu', description: 'SSH username for App EC2')
         string(name: 'DEPLOY_DIR', defaultValue: '/opt/devopspilot', description: 'Remote deployment directory on App EC2')
         booleanParam(name: 'SKIP_DEPLOY', defaultValue: false, description: 'Build and push images only without SSH deployment')
@@ -42,7 +46,17 @@ pipeline {
                 checkout scm
                 script {
                     env.GIT_SHORT_SHA = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.TARGET_HOST = (params.APP_EC2_HOST?.trim()) ?: (env.DEFAULT_APP_EC2_HOST?.trim()) ?: ''
+                    env.TARGET_USER = (params.APP_EC2_USER?.trim()) ?: (env.DEFAULT_APP_EC2_USER?.trim()) ?: 'ubuntu'
+                    env.TARGET_DIR  = (params.DEPLOY_DIR?.trim())   ?: (env.DEFAULT_DEPLOY_DIR?.trim())   ?: '/opt/devopspilot'
                     echo "Building commit ${env.GIT_SHORT_SHA} (image tag: ${env.IMAGE_TAG})"
+                    if (params.SKIP_DEPLOY) {
+                        echo "Deploy target: SKIPPED (SKIP_DEPLOY=true)"
+                    } else if (env.TARGET_HOST) {
+                        echo "Deploy target: ${env.TARGET_USER}@${env.TARGET_HOST}:${env.TARGET_DIR}"
+                    } else {
+                        echo "Deploy target: NOT SET (pass APP_EC2_HOST or set Jenkins global env var DEFAULT_APP_EC2_HOST for webhook auto-deploy)"
+                    }
                 }
             }
         }
@@ -112,7 +126,7 @@ pipeline {
         stage('Deploy to App EC2') {
             when {
                 expression {
-                    return !params.SKIP_DEPLOY && params.APP_EC2_HOST?.trim()
+                    return !params.SKIP_DEPLOY && env.TARGET_HOST?.trim()
                 }
             }
             steps {
@@ -123,28 +137,32 @@ pipeline {
                 )]) {
                     sh '''
                         set -e
-                        REMOTE_USER="${APP_EC2_USER:-$SSH_CRED_USER}"
+                        REMOTE_USER="${TARGET_USER:-$SSH_CRED_USER}"
                         TMP_KEY="$(mktemp)"
                         trap 'rm -f "$TMP_KEY"' EXIT
                         cp "$SSH_KEY_FILE" "$TMP_KEY"
                         chmod 600 "$TMP_KEY"
 
-                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${APP_EC2_HOST}" \
-                            "mkdir -p ${DEPLOY_DIR}/deployment/docker"
+                        echo "Deploying image tag ${IMAGE_TAG} to ${REMOTE_USER}@${TARGET_HOST}:${TARGET_DIR}..."
+
+                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${TARGET_HOST}" \
+                            "mkdir -p ${TARGET_DIR}/deployment/docker"
 
                         scp -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new \
                             deployment/docker/docker-compose.prod.yml \
                             deployment/docker/nginx.conf \
-                            "${REMOTE_USER}@${APP_EC2_HOST}:${DEPLOY_DIR}/deployment/docker/"
+                            "${REMOTE_USER}@${TARGET_HOST}:${TARGET_DIR}/deployment/docker/"
 
-                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${APP_EC2_HOST}" "
+                        ssh -i "$TMP_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${TARGET_HOST}" "
                             set -e
-                            cd ${DEPLOY_DIR}/deployment/docker
+                            cd ${TARGET_DIR}/deployment/docker
                             export IMAGE_TAG=${IMAGE_TAG}
                             docker compose -f docker-compose.prod.yml pull
                             docker compose -f docker-compose.prod.yml up -d
-                            sleep 5
+                            docker compose -f docker-compose.prod.yml restart nginx
+                            sleep 8
                             docker compose -f docker-compose.prod.yml exec -T backend alembic upgrade head
+                            docker compose -f docker-compose.prod.yml ps
                         "
                     '''
                 }
@@ -154,23 +172,28 @@ pipeline {
         stage('Health Check') {
             when {
                 expression {
-                    return !params.SKIP_DEPLOY && params.APP_EC2_HOST?.trim()
+                    return !params.SKIP_DEPLOY && env.TARGET_HOST?.trim()
                 }
             }
             steps {
                 sh '''
                     set -e
-                    echo "Verifying deployed backend health endpoint..."
-                    for i in 1 2 3 4 5 6; do
-                        if curl -fsS "http://${APP_EC2_HOST}/api/v1/health"; then
+                    echo "Verifying deployed backend health endpoint at http://${TARGET_HOST}/api/v1/health..."
+                    for i in $(seq 1 12); do
+                        CODE=$(curl -s -o /tmp/health_body.txt -w "%{http_code}" "http://${TARGET_HOST}/api/v1/health" || echo "000")
+                        if [ "$CODE" -ge 200 ] && [ "$CODE" -lt 300 ]; then
+                            cat /tmp/health_body.txt
                             echo ""
-                            echo "Health check PASSED on attempt ${i}."
+                            echo "Health check PASSED on attempt ${i} (HTTP ${CODE})."
+                            rm -f /tmp/health_body.txt
                             exit 0
                         fi
-                        echo "Attempt ${i} not ready yet; retrying in 5s..."
+                        echo "Attempt ${i}/12 returned HTTP ${CODE}; retrying in 5s..."
                         sleep 5
                     done
-                    echo "ERROR: Health check failed after 6 attempts."
+                    echo "ERROR: Health check failed after 12 attempts. Last response:"
+                    cat /tmp/health_body.txt || true
+                    rm -f /tmp/health_body.txt
                     exit 1
                 '''
             }
