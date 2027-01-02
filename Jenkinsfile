@@ -27,7 +27,7 @@ pipeline {
     }
 
     parameters {
-        string(name: 'APP_EC2_HOST', defaultValue: '', description: 'Target App EC2 IP/DNS (leave empty to use Jenkins global env DEFAULT_APP_EC2_HOST)')
+        string(name: 'APP_EC2_HOST', defaultValue: '16.112.108.233', description: 'Target App EC2 permanent Elastic IP/DNS (override here if needed)')
         string(name: 'APP_EC2_USER', defaultValue: 'ubuntu', description: 'SSH username for App EC2')
         string(name: 'DEPLOY_DIR', defaultValue: '/opt/devopspilot', description: 'Remote deployment directory on App EC2')
         booleanParam(name: 'SKIP_DEPLOY', defaultValue: false, description: 'Build and push images only without SSH deployment')
